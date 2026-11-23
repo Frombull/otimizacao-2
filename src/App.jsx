@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import AiPromptDialog from './AiPromptDialog.jsx'
 import {
   calcModel,
   calcTool,
@@ -412,6 +413,49 @@ export default function App() {
     e.preventDefault()
     setToolOut(safely(() => calcTool(f)))
     setToolCalcKey((k) => k + 1)
+  }
+
+  const applyAiSolution = (solution) => {
+    const fields = solution?.fields && typeof solution.fields === 'object' ? solution.fields : {}
+    const MODEL_KEYS = [
+      'lam', 'lamMode', 'mu', 'muMode', 's', 'K', 'N', 'dist', 'ek', 'sg',
+      'pk', 'nc', 'nn', 'tt', 'cw', 'cs', 'ch',
+    ]
+    const TOOL_KEYS = [
+      'iM', 'iS', 'iR', 'iK', 'iD', 'iDv', 'iT', 'iTv', 'iT2', 'iTv2',
+      'lLam', 'lMu', 'lK', 'lV', 'mLam', 'mMu', 'gLq', 'gL', 'gWq', 'gW',
+      'mT', 'gPt', 'mM', 'gPf', 'fTxt', 'fRho', 'fS', 'pM', 'pX',
+    ]
+
+    if (solution.target === 'tool' && TOOLS.some((t) => t.id === solution.tool)) {
+      const next = { ...f, tool: solution.tool }
+      for (const k of TOOL_KEYS) next[k] = INITIAL[k]
+      for (const k of TOOL_KEYS) {
+        if (fields[k] !== undefined && fields[k] !== null) next[k] = String(fields[k])
+      }
+      setF(next)
+      setToolOut(safely(() => calcTool(next)))
+      setToolCalcKey((k) => k + 1)
+      return
+    }
+
+    if (MODELS.some((m) => m.id === solution.model)) {
+      const next = { ...f, model: solution.model, cls: {} }
+      for (const k of MODEL_KEYS) next[k] = INITIAL[k]
+      for (const k of MODEL_KEYS) {
+        if (fields[k] !== undefined && fields[k] !== null) next[k] = String(fields[k])
+      }
+      if (fields.cls && typeof fields.cls === 'object') {
+        const cleanCls = {}
+        for (const [ck, cv] of Object.entries(fields.cls)) {
+          if (cv !== undefined && cv !== null) cleanCls[ck] = String(cv)
+        }
+        next.cls = cleanCls
+      }
+      setF(next)
+      setOut(safely(() => calcModel(next)))
+      setCalcKey((k) => k + 1)
+    }
   }
 
   return (
@@ -971,7 +1015,10 @@ export default function App() {
 
       <footer>
         <span>Modelos: M/M/s, M/M/s/K, M/M/s/N, M/G/1 e filas com prioridades.</span>
-        <span>Inatel · P108 – Otimização II</span>
+        <span className="footer-right">
+          <AiPromptDialog onApply={applyAiSolution} />
+          <span>Inatel · P108 – Otimização II</span>
+        </span>
       </footer>
     </>
   )

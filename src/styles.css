@@ -1183,8 +1183,325 @@ footer {
   font-size: 0.8rem;
   display: flex;
   justify-content: space-between;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ==========================================================================
+   Minimalist AI Trigger (Shift-reveal in footer) & Anchored Popover
+   ========================================================================== */
+.ai-footer-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font: 500 0.74rem/1.2 inherit;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.ai-footer-trigger[data-visible='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ai-footer-trigger:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.ai-footer-trigger svg {
+  width: 12px;
+  height: 12px;
+}
+
+dialog.ai-popover {
+  width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.16s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(4px);
+  }
+}
+
+dialog.ai-popover:popover-open {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0);
+
+    @starting-style {
+      transform: translateY(4px);
+    }
+  }
+}
+
+@supports (position-area: block-start) {
+  dialog.ai-popover {
+    inset: auto;
+    margin: 0 0 8px 0;
+    position-area: block-start span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-start) {
+  dialog.ai-popover {
+    position: fixed;
+    inset: auto 20px 20px auto;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.ai-popover {
+    transition-duration: 0.08s;
+  }
+}
+
+.ai-key-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ai-key-bar input {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 0.8rem;
+}
+
+.ai-mini-btn {
+  appearance: none;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: 600 0.76rem/1.2 inherit;
+  cursor: pointer;
+}
+
+.ai-mini-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.ai-key-link {
+  font-size: 0.74rem;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.ai-key-link:hover {
+  color: var(--brand);
+}
+
+.ai-mini-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-mini-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+  transition: border-color 0.14s ease;
+}
+
+.ai-mini-box:focus-within {
+  border-color: var(--brand);
+}
+
+.ai-mini-box textarea {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  resize: vertical;
+  min-height: 70px;
+  padding: 9px 10px;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.ai-mini-box textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.ai-mini-img {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.ai-mini-img img {
+  width: 36px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.ai-mini-img span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-mini-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.ai-mini-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ai-icon-btn {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ai-icon-btn:hover:not(:disabled),
+.ai-icon-btn[data-active='true'] {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.ai-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ai-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ai-send-btn {
+  appearance: none;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--brand);
+  color: var(--brand-ink);
+  font: 600 0.78rem/1.2 inherit;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.ai-send-btn:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+
+.ai-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ai-mini-err {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--err-soft);
+  color: var(--err);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.ai-mini-res {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.ai-mini-res-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.ai-mini-res p {
+  margin: 0;
+}
+
+.ai-result-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 
 @media (max-width: 980px) {
