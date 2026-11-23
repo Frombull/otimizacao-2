@@ -1,5 +1,4 @@
-import { Fragment, useState } from 'react'
-import logo from './assets/logo-inatel.png'
+import { Fragment, useEffect, useState } from 'react'
 import {
   calcModel,
   calcTool,
@@ -9,14 +8,33 @@ import {
   safely,
 } from './queueMath.js'
 
+const MODELS = [
+  { id: 'mms', code: 'M/M/s', desc: 'Capacidade infinita (s ≥ 1)' },
+  { id: 'mmsk', code: 'M/M/s/K', desc: 'Capacidade finita K' },
+  { id: 'mmsn', code: 'M/M/s/N', desc: 'População finita N' },
+  { id: 'mg1', code: 'M/G/1', desc: 'Pollaczek-Khintchine' },
+  { id: 'prio', code: 'Prioridades', desc: 'Com e sem interrupção' },
+]
+
+const TOOLS = [
+  { id: 'inv', label: 'Problema inverso' },
+  { id: 'lit', label: 'Lei de Little' },
+  { id: 'smin', label: 'Servidores mínimos (s)' },
+  { id: 'freq', label: 'Tabela de frequências' },
+  { id: 'poi', label: 'Poisson' },
+]
+
 /* campos visíveis por modelo */
 const NEED = {
-  mms: ['lam', 'mu', 's', 'q', 'c'],
+  mms: ['lam', 'mu', 's', 'q', 't', 'c'],
   mmsk: ['lam', 'mu', 's', 'K', 'q', 'c'],
   mmsn: ['lam', 'mu', 's', 'N', 'q', 'c'],
   mg1: ['lam', 'mu', 'G'],
   prio: ['P'],
 }
+
+/* símbolos promovidos a cards KPI no topo do resultado */
+const KPI_KEYS = new Set(['ρ', 'ρef', 'P₀', 'P(K)', 'Lq', 'L', 'Wq', 'W', 'λ', 'μ', 'λef'])
 
 const INITIAL = {
   model: 'mms',
@@ -71,15 +89,174 @@ const INITIAL = {
   pX: '10',
 }
 
+function applySchemeMeta(value) {
+  const meta = document.querySelector('meta[name="color-scheme"]')
+  if (meta) meta.content = value ?? 'light dark'
+}
+
+/* alterna entre claro e escuro sincronizando com <meta name="color-scheme"> */
+function toggleColorScheme() {
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+  const systemScheme = systemDark ? 'dark' : 'light'
+  let stored = null
+  try {
+    stored = localStorage.getItem('color-scheme')
+  } catch {}
+
+  const current = stored === 'light' || stored === 'dark' ? stored : systemScheme
+  const target = current === 'dark' ? 'light' : 'dark'
+
+  if (target === systemScheme) {
+    try {
+      localStorage.removeItem('color-scheme')
+    } catch {}
+    applySchemeMeta('light dark')
+  } else {
+    try {
+      localStorage.setItem('color-scheme', target)
+    } catch {}
+    applySchemeMeta(target)
+  }
+}
+
+/* converte número formatado em pt-BR (ex.: "0,66667") para float */
+function parsePtNumber(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/\./g, '').replace(',', '.')
+  const num = parseFloat(cleaned)
+  return Number.isFinite(num) ? num : null
+}
+
+function ModelIcon({ id }) {
+  switch (id) {
+    case 'mms':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z" />
+        </svg>
+      )
+    case 'mmsk':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="14" rx="3" />
+          <path d="M9 5v14M15 5v14" />
+        </svg>
+      )
+    case 'mmsn':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="9" cy="8" r="3" />
+          <path d="M3 19a6 6 0 0 1 12 0" />
+          <circle cx="17" cy="9" r="2.5" />
+          <path d="M16.5 14.5A4.5 4.5 0 0 1 21 19" />
+        </svg>
+      )
+    case 'mg1':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 18c3 0 4.5-12 9-12s6 12 9 12" />
+          <path d="M3 18h18" />
+        </svg>
+      )
+    case 'prio':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m12 3 9 4.5-9 4.5L3 7.5 12 3z" />
+          <path d="m3 12 9 4.5 9-4.5" />
+          <path d="m3 16.5 9 4.5 9-4.5" />
+        </svg>
+      )
+    default:
+      return null
+  }
+}
+
+/* barra visual de ocupação do sistema quando ρ ou ρef está entre 0 e 1 */
+function UtilizationMeter({ row }) {
+  const ratio = parsePtNumber(row[2])
+  if (ratio === null || ratio < 0 || ratio > 1.0001) return null
+
+  const pct = Math.max(0, Math.min(100, ratio * 100))
+  const level =
+    pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : pct >= 45 ? 'mid' : 'low'
+  const levelLabel =
+    pct >= 90
+      ? 'Carga crítica'
+      : pct >= 75
+        ? 'Carga alta'
+        : pct >= 45
+          ? 'Carga moderada'
+          : 'Carga leve'
+
+  return (
+    <div className={`rho-meter rho-${level}`}>
+      <div className="rho-head">
+        <div className="rho-title">
+          <span className="rho-sym">{row[0]}</span>
+          <span>Ocupação do sistema</span>
+        </div>
+        <div className="rho-meta">
+          <span className="rho-tag">{levelLabel}</span>
+          <span className="rho-pct">{pct.toFixed(1).replace('.', ',')}%</span>
+        </div>
+      </div>
+      <div className="rho-track" aria-hidden="true">
+        <div className="rho-fill" style={{ '--rho-scale': (pct / 100).toFixed(4) }} />
+      </div>
+    </div>
+  )
+}
+
 /* renderiza a lista de blocos produzida por queueMath.js */
-function Blocks({ blocks }) {
+function Blocks({ blocks, promoteKpis = false }) {
+  let kpisDone = false
+  let lastHeading = 'Tabela de resultados'
+
   return blocks.map((b, i) => {
     switch (b.t) {
       case 'h2':
-        return <h2 key={i}>{b.text}</h2>
-      case 'dl':
+        lastHeading = b.text
         return (
-          <dl key={i}>
+          <h2 className="res-h2" key={i}>
+            {b.text}
+          </h2>
+        )
+
+      case 'dl': {
+        if (promoteKpis && !kpisDone && b.rows.length >= 4) {
+          kpisDone = true
+          const rhoRow = b.rows.find((r) => r[0] === 'ρ' || r[0] === 'ρef')
+          const kpis = b.rows.filter((r) => KPI_KEYS.has(r[0]))
+          const rest = b.rows.filter((r) => !KPI_KEYS.has(r[0]))
+          return (
+            <Fragment key={i}>
+              {rhoRow && <UtilizationMeter row={rhoRow} />}
+              {kpis.length > 0 && (
+                <div className="kpi-grid">
+                  {kpis.map((r, j) => (
+                    <div className="kpi-card" key={j} style={{ '--i': j }}>
+                      <span className="kpi-sym">{r[0]}</span>
+                      <span className="kpi-val">{r[2]}</span>
+                      <span className="kpi-lbl">{r[1]}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {rest.length > 0 && (
+                <dl className="metric-dl">
+                  {rest.map((r, j) => (
+                    <Fragment key={j}>
+                      <dt>{r[0]}</dt>
+                      <dd>{r[1]}</dd>
+                      <dd className="v">{r[2]}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              )}
+            </Fragment>
+          )
+        }
+        return (
+          <dl className="metric-dl" key={i}>
             {b.rows.map((r, j) => (
               <Fragment key={j}>
                 <dt>{r[0]}</dt>
@@ -89,45 +266,90 @@ function Blocks({ blocks }) {
             ))}
           </dl>
         )
-      case 'table':
+      }
+
+      case 'table': {
+        const isStateTable = b.head[0] === 'n' && b.head[1] === 'P(n)'
         return (
-          <div className="sc" key={i}>
+          <div
+            className="table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-label={lastHeading}
+            key={i}
+          >
             <table>
-              <tbody>
+              <thead>
                 <tr>
                   {b.head.map((h) => (
-                    <th key={h}>{h}</th>
+                    <th scope="col" key={h}>
+                      {h}
+                    </th>
                   ))}
                 </tr>
+              </thead>
+              <tbody>
                 {b.rows.map((r, j) => (
                   <tr key={j}>
-                    {r.map((c, k) => (
-                      <td key={k}>{typeof c === 'number' ? fmt(c) : c}</td>
-                    ))}
+                    {r.map((c, k) => {
+                      if (k === 0) {
+                        return (
+                          <th scope="row" key={k}>
+                            {typeof c === 'number' ? fmt(c) : c}
+                          </th>
+                        )
+                      }
+                      if (isStateTable && k === 1 && typeof c === 'number') {
+                        const pct = Math.max(0, Math.min(100, c * 100))
+                        return (
+                          <td key={k}>
+                            <span className="prob-cell">
+                              <span className="prob-bar" aria-hidden="true">
+                                <span style={{ width: `${pct.toFixed(1)}%` }} />
+                              </span>
+                              <span>{fmt(c)}</span>
+                            </span>
+                          </td>
+                        )
+                      }
+                      if (c === 'sim' || c === 'não') {
+                        return (
+                          <td key={k}>
+                            <span className={`status-pill ${c === 'sim' ? 'ok' : 'no'}`}>{c}</span>
+                          </td>
+                        )
+                      }
+                      return <td key={k}>{typeof c === 'number' ? fmt(c) : c}</td>
+                    })}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )
+      }
+
       case 'badge':
         return (
-          <p key={i}>
+          <p className="badge-wrap" key={i}>
             <span className="badge">{b.text}</span>
           </p>
         )
+
       case 'err':
         return (
-          <p key={i} className="err">
+          <p key={i} className="err" role="alert">
             {b.text}
           </p>
         )
+
       case 'hint':
         return (
-          <div key={i} className="hint">
+          <div key={i} className="hint-box">
             {b.text}
           </div>
         )
+
       default:
         return null
     }
@@ -138,6 +360,16 @@ export default function App() {
   const [f, setF] = useState(INITIAL)
   const [out, setOut] = useState(() => safely(() => calcModel(INITIAL)))
   const [toolOut, setToolOut] = useState([])
+  const [calcKey, setCalcKey] = useState(0)
+  const [toolCalcKey, setToolCalcKey] = useState(0)
+
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === 'color-scheme') applySchemeMeta(e.newValue ?? 'light dark')
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   const bind = (k) => ({
     id: k,
@@ -147,7 +379,20 @@ export default function App() {
       setF((p) => ({ ...p, [k]: value }))
     },
   })
+
   const setCls = (key, value) => setF((p) => ({ ...p, cls: { ...p.cls, [key]: value } }))
+
+  const selectModel = (modelId) => {
+    const next = { ...f, model: modelId }
+    setF(next)
+    setOut(safely(() => calcModel(next)))
+    setCalcKey((k) => k + 1)
+  }
+
+  const selectTool = (toolId) => {
+    setF((p) => ({ ...p, tool: toolId }))
+    setToolOut([])
+  }
 
   const has = (k) =>
     NEED[f.model].includes(k) ||
@@ -155,441 +400,579 @@ export default function App() {
 
   const spt = f.pk === 'spt'
   const nCls = clsCount(f)
+  const currentModel = MODELS.find((m) => m.id === f.model)
+
+  const handleModelSubmit = (e) => {
+    e.preventDefault()
+    setOut(safely(() => calcModel(f)))
+    setCalcKey((k) => k + 1)
+  }
+
+  const handleToolSubmit = (e) => {
+    e.preventDefault()
+    setToolOut(safely(() => calcTool(f)))
+    setToolCalcKey((k) => k + 1)
+  }
 
   return (
     <>
-      <div className="top">
-        <div>
-          <img src={logo} alt="Inatel" />
-          <span>P108 – Otimização II</span>
+      <div className="title-row">
+        <h1>Calculadora de Teoria das Filas</h1>
+        <button type="button" className="theme-toggle" onClick={toggleColorScheme}>
+          <span className="theme-opt-light">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            Tema claro
+          </span>
+          <span className="theme-opt-dark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            Tema escuro
+          </span>
+        </button>
+      </div>
+
+      <div className="model-bar" role="group" aria-label="Selecionar modelo de fila">
+        <div className="model-grid">
+          {MODELS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className="model-pill"
+              aria-pressed={f.model === m.id}
+              onClick={() => selectModel(m.id)}
+            >
+              <span className="model-pill-icon">
+                <ModelIcon id={m.id} />
+              </span>
+              <span className="model-pill-text">
+                <span className="model-pill-code">{m.code}</span>
+                <span className="model-pill-desc">{m.desc}</span>
+              </span>
+            </button>
+          ))}
         </div>
       </div>
-      <header>
-        <h1>Calculadora de Teoria das Filas</h1>
-        <p>
-          Escolha o modelo, informe os dados e veja L, Lq, W, Wq, probabilidades e a tabela de
-          estados. Use a mesma unidade de tempo em todos os campos.
-        </p>
-      </header>
-      <main>
-        <section aria-label="Entrada de dados">
-          <label htmlFor="model">Modelo</label>
-          <select {...bind('model')}>
-            <option value="mms">M/M/s (s = 1 é o M/M/1)</option>
-            <option value="mmsk">M/M/s/K (capacidade finita)</option>
-            <option value="mmsn">M/M/s/N (população finita)</option>
-            <option value="mg1">M/G/1 (Pollaczek-Khintchine)</option>
-            <option value="prio">Filas com prioridades</option>
-          </select>
 
-          {has('lam') && (
-            <div>
-              <label htmlFor="lam">Chegadas</label>
-              <div className="row">
-                <input {...bind('lam')} inputMode="decimal" />
-                <select {...bind('lamMode')}>
-                  <option value="r">taxa λ (por tempo)</option>
-                  <option value="t">tempo médio entre chegadas</option>
-                </select>
-              </div>
+      <main className="workspace">
+        <div className="calc-grid">
+          <section className="panel" aria-label="Entrada de dados">
+            <div className="panel-head">
+              <h2 className="panel-title">
+                <span className="panel-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="4" y1="6" x2="20" y2="6" />
+                    <circle cx="9" cy="6" r="2" fill="currentColor" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <circle cx="15" cy="12" r="2" fill="currentColor" />
+                    <line x1="4" y1="18" x2="20" y2="18" />
+                    <circle cx="11" cy="18" r="2" fill="currentColor" />
+                  </svg>
+                </span>
+                Parâmetros
+              </h2>
+              <span className="panel-chip">{currentModel?.code}</span>
             </div>
-          )}
-          {has('mu') && (
-            <div>
-              <label htmlFor="mu">Atendimento</label>
-              <div className="row">
-                <input {...bind('mu')} inputMode="decimal" />
-                <select {...bind('muMode')}>
-                  <option value="r">taxa μ (por servidor)</option>
-                  <option value="t">tempo médio de atendimento</option>
-                </select>
-              </div>
-            </div>
-          )}
-          {has('s') && (
-            <div>
-              <label htmlFor="s">Número de servidores (s)</label>
-              <input {...bind('s')} inputMode="numeric" />
-            </div>
-          )}
-          {has('K') && (
-            <div>
-              <label htmlFor="K">Capacidade máxima do sistema (K)</label>
-              <input {...bind('K')} inputMode="numeric" />
-            </div>
-          )}
-          {has('N') && (
-            <div>
-              <label htmlFor="N">Tamanho da população (N)</label>
-              <input {...bind('N')} inputMode="numeric" />
-              <div className="hint">Em M/M/s/N, λ é a taxa de cada cliente fora do sistema.</div>
-            </div>
-          )}
-          {has('G') && (
-            <div>
-              <label htmlFor="dist">Distribuição do tempo de atendimento</label>
-              <select {...bind('dist')}>
-                <option value="e">Exponencial (σ² = 1/μ²)</option>
-                <option value="d">Constante (σ² = 0)</option>
-                <option value="k">Erlang-k (σ² = 1/(kμ²))</option>
-                <option value="g">Geral (informar σ)</option>
-              </select>
-              {f.dist === 'k' && (
-                <div>
-                  <label htmlFor="ek">k (forma de Erlang)</label>
-                  <input {...bind('ek')} />
+
+            <form key={f.model} className="form-anim" onSubmit={handleModelSubmit}>
+              {has('lam') && (
+                <div className="field">
+                  <label htmlFor="lam">Chegadas</label>
+                  <div className="row-rate">
+                    <input {...bind('lam')} inputMode="decimal" />
+                    <select {...bind('lamMode')} aria-label="Modo de entrada de chegadas">
+                      <option value="r">taxa λ (por tempo)</option>
+                      <option value="t">tempo médio entre chegadas</option>
+                    </select>
+                  </div>
                 </div>
               )}
-              {f.dist === 'g' && (
-                <div>
-                  <label htmlFor="sg">Desvio padrão σ do atendimento</label>
-                  <input {...bind('sg')} />
+
+              {has('mu') && (
+                <div className="field">
+                  <label htmlFor="mu">Atendimento</label>
+                  <div className="row-rate">
+                    <input {...bind('mu')} inputMode="decimal" />
+                    <select {...bind('muMode')} aria-label="Modo de entrada de atendimento">
+                      <option value="r">taxa μ (por servidor)</option>
+                      <option value="t">tempo médio de atendimento</option>
+                    </select>
+                  </div>
                 </div>
               )}
-            </div>
-          )}
-          {has('P') && (
-            <div>
-              <label htmlFor="pk">Disciplina</label>
-              <select {...bind('pk')}>
-                <option value="pre">Com interrupção (preemptiva), μ igual</option>
-                <option value="non">Sem interrupção, μ igual</option>
-                <option value="spt">Sem interrupção, serviço geral por classe (1 servidor)</option>
-              </select>
-              <label htmlFor="nc">Número de classes (1 = maior prioridade)</label>
-              <input {...bind('nc')} inputMode="numeric" />
-              <div id="cls">
-                <div className="hint">
-                  {spt
-                    ? 'Por classe: λ, tempo médio E[S] e variância Var[S].'
-                    : 'Informe o λ de cada classe.'}
+
+              {(has('s') || has('K') || has('N')) && (
+                <div className={has('K') || has('N') ? 'row field' : 'field'}>
+                  {has('s') && (
+                    <div>
+                      <label htmlFor="s">Servidores (s)</label>
+                      <input {...bind('s')} inputMode="numeric" />
+                    </div>
+                  )}
+                  {has('K') && (
+                    <div>
+                      <label htmlFor="K">Capacidade máxima (K)</label>
+                      <input {...bind('K')} inputMode="numeric" />
+                    </div>
+                  )}
+                  {has('N') && (
+                    <div>
+                      <label htmlFor="N">População (N)</label>
+                      <input {...bind('N')} inputMode="numeric" />
+                    </div>
+                  )}
                 </div>
-                {Array.from({ length: nCls }, (_, i) => (
-                  <div
-                    className="cl"
-                    key={i}
-                    style={{ gridTemplateColumns: spt ? 'auto 1fr 1fr 1fr' : 'auto 1fr' }}
-                  >
-                    <span>{i + 1}</span>
-                    <input
-                      aria-label={`λ da classe ${i + 1}`}
-                      placeholder="λ"
-                      value={clsValue(f, 'l', i)}
-                      onChange={(e) => setCls('l' + i, e.target.value)}
-                      inputMode="decimal"
-                    />
-                    {spt && (
-                      <>
-                        <input
-                          aria-label={`Média do serviço da classe ${i + 1}`}
-                          placeholder="E[S]"
-                          value={clsValue(f, 'e', i)}
-                          onChange={(e) => setCls('e' + i, e.target.value)}
-                          inputMode="decimal"
-                        />
-                        <input
-                          aria-label={`Variância da classe ${i + 1}`}
-                          placeholder="Var[S]"
-                          value={clsValue(f, 'v', i)}
-                          onChange={(e) => setCls('v' + i, e.target.value)}
-                          inputMode="decimal"
-                        />
-                      </>
+              )}
+
+              {has('N') && (
+                <div className="hint" style={{ marginTop: -8, marginBottom: 14 }}>
+                  Em M/M/s/N, λ é a taxa individual de cada cliente fora do sistema.
+                </div>
+              )}
+
+              {has('G') && (
+                <>
+                  <div className="field">
+                    <label htmlFor="dist">Distribuição do tempo de atendimento</label>
+                    <select {...bind('dist')}>
+                      <option value="e">Exponencial (σ² = 1/μ²)</option>
+                      <option value="d">Constante (σ² = 0)</option>
+                      <option value="k">Erlang-k (σ² = 1/(kμ²))</option>
+                      <option value="g">Geral (informar σ)</option>
+                    </select>
+                  </div>
+                  {f.dist === 'k' && (
+                    <div className="field">
+                      <label htmlFor="ek">k (parâmetro de forma de Erlang)</label>
+                      <input {...bind('ek')} inputMode="numeric" />
+                    </div>
+                  )}
+                  {f.dist === 'g' && (
+                    <div className="field">
+                      <label htmlFor="sg">Desvio padrão σ do atendimento</label>
+                      <input {...bind('sg')} inputMode="decimal" />
+                    </div>
+                  )}
+                </>
+              )}
+
+              {has('P') && (
+                <>
+                  <div className="field">
+                    <label htmlFor="pk">Disciplina de prioridade</label>
+                    <select {...bind('pk')}>
+                      <option value="pre">Com interrupção (preemptiva), μ igual</option>
+                      <option value="non">Sem interrupção, μ igual</option>
+                      <option value="spt">
+                        Sem interrupção, serviço geral por classe (1 servidor)
+                      </option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="nc">Número de classes (1 = maior prioridade)</label>
+                    <input {...bind('nc')} inputMode="numeric" />
+                  </div>
+                  <div className="field" id="cls">
+                    <div className="hint" style={{ marginTop: 0 }}>
+                      {spt
+                        ? 'Por classe: λ, tempo médio E[S] e variância Var[S].'
+                        : 'Informe a taxa de chegada λ de cada classe.'}
+                    </div>
+                    <div className="cls-list">
+                      {Array.from({ length: nCls }, (_, i) => (
+                        <div
+                          className="cls-row"
+                          key={i}
+                          style={{
+                            gridTemplateColumns: spt ? 'auto 1fr 1fr 1fr' : 'auto 1fr',
+                          }}
+                        >
+                          <span className="cls-idx">{i + 1}</span>
+                          <input
+                            aria-label={`λ da classe ${i + 1}`}
+                            placeholder="λ"
+                            value={clsValue(f, 'l', i)}
+                            onChange={(e) => setCls('l' + i, e.target.value)}
+                            inputMode="decimal"
+                          />
+                          {spt && (
+                            <>
+                              <input
+                                aria-label={`Média do serviço da classe ${i + 1}`}
+                                placeholder="E[S]"
+                                value={clsValue(f, 'e', i)}
+                                onChange={(e) => setCls('e' + i, e.target.value)}
+                                inputMode="decimal"
+                              />
+                              <input
+                                aria-label={`Variância da classe ${i + 1}`}
+                                placeholder="Var[S]"
+                                value={clsValue(f, 'v', i)}
+                                onChange={(e) => setCls('v' + i, e.target.value)}
+                                inputMode="decimal"
+                              />
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {has('q') && (
+                <details className="opt-group" open>
+                  <summary>Consultas de probabilidade</summary>
+                  <div className="opt-body">
+                    <div className={has('t') ? 'row' : ''}>
+                      <div>
+                        <label htmlFor="nn">Valor de n</label>
+                        <input {...bind('nn')} inputMode="numeric" />
+                      </div>
+                      {has('t') && (
+                        <div>
+                          <label htmlFor="tt">Valor de t</label>
+                          <input {...bind('tt')} inputMode="decimal" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="hint">
+                      {has('t')
+                        ? 'Calcula P(n), P(>n), P(W > t) e P(Wq > t).'
+                        : 'Calcula P(n clientes) e P(mais de n clientes).'}
+                    </div>
+                  </div>
+                </details>
+              )}
+
+              {has('c') && (
+                <details className="opt-group">
+                  <summary>Análise de custos (opcional)</summary>
+                  <div className="opt-body">
+                    <div className="row field">
+                      <div>
+                        <label htmlFor="cw">Custo/tempo por cliente</label>
+                        <input {...bind('cw')} placeholder="ex.: 100" inputMode="decimal" />
+                      </div>
+                      <div>
+                        <label htmlFor="cs">Custo/tempo servidor ocupado</label>
+                        <input {...bind('cs')} placeholder="ex.: 20" inputMode="decimal" />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ch">Duração do período</label>
+                      <input {...bind('ch')} placeholder="ex.: 8 (horas)" inputMode="decimal" />
+                    </div>
+                    <div className="hint">
+                      Custo = (custo·L + custo servidor·servidores ocupados) × duração.
+                    </div>
+                  </div>
+                </details>
+              )}
+
+              <button id="go" type="submit" className="btn-primary">
+                <span>Calcular</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M13 5l7 7-7 7" />
+                </svg>
+              </button>
+            </form>
+          </section>
+
+          <section id="out" className="panel" aria-live="polite">
+            <div className="panel-head">
+              <h2 className="panel-title">
+                <span className="panel-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 3v18h18" />
+                    <path d="M7 14l4-4 4 3 5-6" />
+                  </svg>
+                </span>
+                Resultados
+              </h2>
+              <span className="panel-sub">Regime estacionário</span>
+            </div>
+            {out.length ? (
+              <div key={calcKey} className="results-anim">
+                <Blocks blocks={out} promoteKpis />
+              </div>
+            ) : (
+              <div className="empty-state">Os resultados do cálculo aparecem aqui.</div>
+            )}
+          </section>
+        </div>
+
+        <section id="tools" className="tools-section" aria-label="Ferramentas extras">
+          <div className="panel-head">
+            <h2 className="panel-title">
+              <span className="panel-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                </svg>
+              </span>
+              Ferramentas extras
+            </h2>
+            <span className="panel-sub">Exercícios inversos e dimensionamento</span>
+          </div>
+
+          <div className="tool-pills" role="tablist" aria-label="Ferramentas extras">
+            {TOOLS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                className="tool-pill"
+                aria-selected={f.tool === t.id}
+                onClick={() => selectTool(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="tools-grid">
+            <form key={f.tool} className="form-anim" onSubmit={handleToolSubmit}>
+              {f.tool === 'inv' && (
+                <>
+                  <div className="hint" style={{ marginTop: 0, marginBottom: 14 }}>
+                    Informe uma grandeza adimensional (ρ, Lq, L, P₀ ou P(n&gt;r)) e uma de tempo
+                    (λ, μ, Wq ou W), ou duas de tempo na mesma unidade.
+                  </div>
+                  <div className="field">
+                    <label htmlFor="iM">Modelo</label>
+                    <select {...bind('iM')}>
+                      <option value="mms">M/M/s</option>
+                      <option value="md1">M/D/1 (atendimento constante)</option>
+                      <option value="mek">M/Ek/1 (Erlang-k)</option>
+                    </select>
+                  </div>
+                  <div className="row field">
+                    {f.iM === 'mms' && (
+                      <div>
+                        <label htmlFor="iS">Servidores (s)</label>
+                        <input {...bind('iS')} inputMode="numeric" />
+                      </div>
+                    )}
+                    {f.iM === 'mek' && (
+                      <div>
+                        <label htmlFor="iK">k de Erlang</label>
+                        <input {...bind('iK')} inputMode="numeric" />
+                      </div>
+                    )}
+                    {f.iD === 'Pgt' && (
+                      <div>
+                        <label htmlFor="iR">Valor de r em P(n&gt;r)</label>
+                        <input {...bind('iR')} inputMode="numeric" />
+                      </div>
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {has('q') && (
-            <div>
-              <div className="row">
-                <div>
-                  <label htmlFor="nn">Valor de n</label>
-                  <input {...bind('nn')} />
-                </div>
-                <div>
-                  <label htmlFor="tt">Valor de t</label>
-                  <input {...bind('tt')} />
-                </div>
-              </div>
-              <div className="hint">
-                Calcula P(n clientes), P(mais de n) e, quando existir fórmula, P(W &gt; t) e P(Wq
-                &gt; t).
-              </div>
-            </div>
-          )}
-          {has('c') && (
-            <div>
-              <label>Custos (opcional)</label>
-              <div className="row">
-                <input
-                  {...bind('cw')}
-                  placeholder="custo/tempo por cliente no sistema"
-                  inputMode="decimal"
-                />
-                <input
-                  {...bind('cs')}
-                  placeholder="custo/tempo por servidor ocupado"
-                  inputMode="decimal"
-                />
-              </div>
-              <input
-                {...bind('ch')}
-                placeholder="duração do período (ex.: 8 h por dia)"
-                style={{ marginTop: 8 }}
-                inputMode="decimal"
-              />
-              <div className="hint">
-                Custo do período = (custo·L + custo do servidor·servidores ocupados) × duração.
-              </div>
-            </div>
-          )}
-          <button id="go" onClick={() => setOut(safely(() => calcModel(f)))}>
-            Calcular
-          </button>
-        </section>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="iD">Grandeza adimensional</label>
+                      <select {...bind('iD')}>
+                        <option value="none">nenhuma</option>
+                        <option value="rho">ρ</option>
+                        <option value="Lq">Lq</option>
+                        <option value="L">L</option>
+                        <option value="P0">P₀</option>
+                        {f.iM === 'mms' && <option value="Pgt">P(n&gt;r)</option>}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="iDv">Valor</label>
+                      <input {...bind('iDv')} inputMode="decimal" disabled={f.iD === 'none'} />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="iT">Grandeza de tempo 1</label>
+                      <select {...bind('iT')}>
+                        <option value="lam">λ</option>
+                        <option value="mu">μ</option>
+                        <option value="Wq">Wq</option>
+                        <option value="W">W</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="iTv">Valor</label>
+                      <input {...bind('iTv')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="iT2">Grandeza de tempo 2</label>
+                      <select {...bind('iT2')}>
+                        <option value="none">nenhuma</option>
+                        <option value="lam">λ</option>
+                        <option value="mu">μ</option>
+                        <option value="Wq">Wq</option>
+                        <option value="W">W</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="iTv2">Valor</label>
+                      <input {...bind('iTv2')} inputMode="decimal" disabled={f.iT2 === 'none'} />
+                    </div>
+                  </div>
+                </>
+              )}
 
-        <section id="out" aria-live="polite">
-          {out.length ? <Blocks blocks={out} /> : <p className="hint">Os resultados aparecem aqui.</p>}
-        </section>
+              {f.tool === 'lit' && (
+                <>
+                  <div className="hint" style={{ marginTop: 0, marginBottom: 14 }}>
+                    Válido para qualquer modelo: L = λW, Lq = λWq, W = Wq + 1/μ, L = Lq + λ/μ.
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="lLam">Taxa de chegada (λ)</label>
+                      <input {...bind('lLam')} inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="lMu">Taxa de atendimento (μ)</label>
+                      <input {...bind('lMu')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="lK">Medida conhecida</label>
+                      <select {...bind('lK')}>
+                        <option value="Wq">Wq</option>
+                        <option value="W">W</option>
+                        <option value="Lq">Lq</option>
+                        <option value="L">L</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="lV">Valor</label>
+                      <input {...bind('lV')} inputMode="decimal" />
+                    </div>
+                  </div>
+                </>
+              )}
 
-        <section id="tools" style={{ gridColumn: '1/-1' }}>
-          <h2>Ferramentas extras</h2>
-          <label htmlFor="tool">Ferramenta</label>
-          <select {...bind('tool')}>
-            <option value="inv">Achar λ e μ a partir de medidas (problema inverso)</option>
-            <option value="lit">Lei de Little (converter L, Lq, W, Wq)</option>
-            <option value="smin">Quantos servidores são necessários (M/M/s)</option>
-            <option value="freq">λ a partir de tabela de frequências</option>
-            <option value="poi">Probabilidade de Poisson (chegadas ou atendimentos)</option>
-          </select>
+              {f.tool === 'smin' && (
+                <>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="mLam">Taxa de chegada (λ)</label>
+                      <input {...bind('mLam')} inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="mMu">Taxa por servidor (μ)</label>
+                      <input {...bind('mMu')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="hint" style={{ marginBottom: 12 }}>
+                    Metas opcionais — deixe em branco o que não quiser exigir.
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="gLq">Lq ≤</label>
+                      <input {...bind('gLq')} inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="gL">L ≤</label>
+                      <input {...bind('gL')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="gWq">Wq ≤</label>
+                      <input {...bind('gWq')} inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="gW">W ≤</label>
+                      <input {...bind('gW')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="mT">t para P(Wq &gt; t)</label>
+                      <input {...bind('mT')} inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="gPt">P(Wq &gt; t) ≤</label>
+                      <input {...bind('gPt')} inputMode="decimal" />
+                    </div>
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="mM">m para P(fila ≤ m)</label>
+                      <input {...bind('mM')} inputMode="numeric" />
+                    </div>
+                    <div>
+                      <label htmlFor="gPf">P(fila ≤ m) ≥</label>
+                      <input {...bind('gPf')} inputMode="decimal" />
+                    </div>
+                  </div>
+                </>
+              )}
 
-          {f.tool === 'inv' && (
-            <div>
-              <div className="hint">
-                Informe uma grandeza adimensional (ρ, Lq, L, P₀ ou P(n&gt;r)) e uma de tempo (λ, μ,
-                Wq ou W), ou duas de tempo. Todas na mesma unidade de tempo.
-              </div>
-              <label htmlFor="iM">Modelo</label>
-              <select {...bind('iM')}>
-                <option value="mms">M/M/s</option>
-                <option value="md1">M/D/1 (atendimento constante)</option>
-                <option value="mek">M/Ek/1 (Erlang-k)</option>
-              </select>
-              <div className="hint">
-                Em M/D/1 e M/E<sub>k</sub>/1, s = 1. Para k de Erlang use o campo abaixo.
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="iS">Servidores (s)</label>
-                  <input {...bind('iS')} />
+              {f.tool === 'freq' && (
+                <>
+                  <div className="field">
+                    <label htmlFor="fTxt">
+                      Dados observados (&quot;valor&quot; ou &quot;valor frequência&quot;, um por
+                      linha)
+                    </label>
+                    <textarea {...bind('fTxt')} rows={7} />
+                  </div>
+                  <div className="row field">
+                    <div>
+                      <label htmlFor="fRho">Taxa de ocupação ρ (opcional)</label>
+                      <input {...bind('fRho')} placeholder="ex.: 0,88" inputMode="decimal" />
+                    </div>
+                    <div>
+                      <label htmlFor="fS">Servidores (s)</label>
+                      <input {...bind('fS')} inputMode="numeric" />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {f.tool === 'poi' && (
+                <div className="row field">
+                  <div>
+                    <label htmlFor="pM">Média no intervalo (λ·t ou μ·t)</label>
+                    <input {...bind('pM')} inputMode="decimal" />
+                  </div>
+                  <div>
+                    <label htmlFor="pX">Valor de x</label>
+                    <input {...bind('pX')} inputMode="numeric" />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="iR">r (só para P(n&gt;r))</label>
-                  <input {...bind('iR')} />
+              )}
+
+              <button id="tgo" type="submit" className="btn-primary">
+                <span>Calcular ferramenta</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M13 5l7 7-7 7" />
+                </svg>
+              </button>
+            </form>
+
+            <div id="tout" aria-live="polite">
+              {toolOut.length ? (
+                <div key={toolCalcKey} className="results-anim">
+                  <Blocks blocks={toolOut} promoteKpis />
                 </div>
-              </div>
-              <label htmlFor="iK">
-                k de Erlang (só para M/E<sub>k</sub>/1)
-              </label>
-              <input {...bind('iK')} />
-              <div className="row">
-                <div>
-                  <label htmlFor="iD">Grandeza adimensional</label>
-                  <select {...bind('iD')}>
-                    <option value="none">nenhuma</option>
-                    <option value="rho">ρ</option>
-                    <option value="Lq">Lq</option>
-                    <option value="L">L</option>
-                    <option value="P0">P₀</option>
-                    <option value="Pgt">P(n&gt;r)</option>
-                  </select>
+              ) : (
+                <div className="empty-state">
+                  Preencha os campos ao lado e clique em <strong>Calcular ferramenta</strong>.
                 </div>
-                <div>
-                  <label htmlFor="iDv">Valor</label>
-                  <input {...bind('iDv')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="iT">Grandeza de tempo 1</label>
-                  <select {...bind('iT')}>
-                    <option value="lam">λ</option>
-                    <option value="mu">μ</option>
-                    <option value="Wq">Wq</option>
-                    <option value="W">W</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="iTv">Valor</label>
-                  <input {...bind('iTv')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="iT2">Grandeza de tempo 2</label>
-                  <select {...bind('iT2')}>
-                    <option value="none">nenhuma</option>
-                    <option value="lam">λ</option>
-                    <option value="mu">μ</option>
-                    <option value="Wq">Wq</option>
-                    <option value="W">W</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="iTv2">Valor</label>
-                  <input {...bind('iTv2')} />
-                </div>
-              </div>
+              )}
             </div>
-          )}
-
-          {f.tool === 'lit' && (
-            <div>
-              <div className="hint">
-                Vale para qualquer modelo: L = λW, Lq = λWq, W = Wq + 1/μ, L = Lq + λ/μ.
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="lLam">λ</label>
-                  <input {...bind('lLam')} />
-                </div>
-                <div>
-                  <label htmlFor="lMu">μ (por servidor)</label>
-                  <input {...bind('lMu')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="lK">Medida conhecida</label>
-                  <select {...bind('lK')}>
-                    <option value="Wq">Wq</option>
-                    <option value="W">W</option>
-                    <option value="Lq">Lq</option>
-                    <option value="L">L</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="lV">Valor</label>
-                  <input {...bind('lV')} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {f.tool === 'smin' && (
-            <div>
-              <div className="row">
-                <div>
-                  <label htmlFor="mLam">λ</label>
-                  <input {...bind('mLam')} />
-                </div>
-                <div>
-                  <label htmlFor="mMu">μ (por servidor)</label>
-                  <input {...bind('mMu')} />
-                </div>
-              </div>
-              <div className="hint">Metas opcionais: deixe em branco o que não quiser exigir.</div>
-              <div className="row">
-                <div>
-                  <label htmlFor="gLq">Lq ≤</label>
-                  <input {...bind('gLq')} />
-                </div>
-                <div>
-                  <label htmlFor="gL">L ≤</label>
-                  <input {...bind('gL')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="gWq">Wq ≤</label>
-                  <input {...bind('gWq')} />
-                </div>
-                <div>
-                  <label htmlFor="gW">W ≤</label>
-                  <input {...bind('gW')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="mT">t para P(Wq&gt;t)</label>
-                  <input {...bind('mT')} />
-                </div>
-                <div>
-                  <label htmlFor="gPt">P(Wq&gt;t) ≤</label>
-                  <input {...bind('gPt')} />
-                </div>
-              </div>
-              <div className="row">
-                <div>
-                  <label htmlFor="mM">m para P(fila ≤ m)</label>
-                  <input {...bind('mM')} />
-                </div>
-                <div>
-                  <label htmlFor="gPf">P(fila ≤ m) ≥</label>
-                  <input {...bind('gPf')} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {f.tool === 'freq' && (
-            <div>
-              <label htmlFor="fTxt">
-                Dados: uma linha por mês/período. "valor" ou "valor frequência" (a frequência pode
-                ser relativa ou contagem)
-              </label>
-              <textarea
-                {...bind('fTxt')}
-                rows={8}
-                style={{
-                  width: '100%',
-                  padding: 9,
-                  border: '1px solid var(--line)',
-                  borderRadius: 6,
-                  background: 'var(--bg)',
-                  color: 'var(--ink)',
-                  font: 'inherit',
-                }}
-              />
-              <div className="row">
-                <div>
-                  <label htmlFor="fRho">Taxa de ocupação ρ (opcional)</label>
-                  <input {...bind('fRho')} placeholder="ex.: 0,88" />
-                </div>
-                <div>
-                  <label htmlFor="fS">Servidores (s)</label>
-                  <input {...bind('fS')} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {f.tool === 'poi' && (
-            <div>
-              <div className="row">
-                <div>
-                  <label htmlFor="pM">Média no intervalo (λ·t ou μ·t)</label>
-                  <input {...bind('pM')} />
-                </div>
-                <div>
-                  <label htmlFor="pX">x</label>
-                  <input {...bind('pX')} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          <button id="tgo" onClick={() => setToolOut(safely(() => calcTool(f)))}>
-            Calcular ferramenta
-          </button>
-          <div id="tout" style={{ marginTop: 14 }}>
-            <Blocks blocks={toolOut} />
           </div>
         </section>
       </main>
-      <footer>Modelos: M/M/s, M/M/s/K, M/M/s/N, M/G/1 e filas com prioridades.</footer>
+
+      <footer>
+        <span>Modelos: M/M/s, M/M/s/K, M/M/s/N, M/G/1 e filas com prioridades.</span>
+        <span>Inatel · P108 – Otimização II</span>
+      </footer>
     </>
   )
 }
