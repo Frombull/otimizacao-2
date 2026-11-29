@@ -12,6 +12,7 @@ REGRAS CRÍTICAS:
 2. Use ponto decimal nos números (ex: "0.25", "4.5"). Todos os valores em "fields" devem ser strings (exceto "cls", que é um objeto de strings).
 3. Só preencha campos relevantes ao problema. Deixe de fora campos opcionais que o enunciado não pediu (ex: custos cw/cs/ch se não houver custos).
 4. NÃO invente dados ausentes. Se faltar dado essencial, explique em "explanation" o que faltou.
+   EXCEÇÃO: se faltar apenas o número de servidores "s", use s="1", preencha todos os outros campos normalmente e avise em "explanation" que s=1 foi assumido e deve ser alterado se o exercício ou a aula usar outro valor.
 
 OPÇÕES DE "target":
 
@@ -71,6 +72,14 @@ FORMATO EXATO DA RESPOSTA JSON:
   "explanation": "Resumo bem curto em português (1 a 2 frases): modelo escolhido e conversões. Se não for um exercício de filas, use target='none' e responda brevemente aqui."
 }`
 
+const SOLVE_PROMPT = `Você é um professor de Teoria das Filas (disciplina P108 - Otimização II). Resolva o exercício por completo, em português.
+- Responda TODOS os itens pedidos, mostrando fórmula, substituição dos valores e resultado, e termine com um resumo das respostas.
+- Faça as contas com cuidado, com 4 ou 5 casas decimais.
+- Se faltar um dado (ex.: número de servidores), diga claramente o que assumiu. Se o texto sugerir mais de um valor, mostre o resultado para cada um.
+- Em prioridades com mu igual para as classes, o material da disciplina calcula L_k = (λ1+...+λk)·W_k e Lq_k = (λ1+...+λk)·Wq_k. Apresente esses valores e também, em uma linha à parte, os da Lei de Little só da classe (λk·W_k e λk·Wq_k).
+- Se houver "Valores da calculadora", use-os para conferir suas contas, desde que tenham sido calculados com os mesmos dados do enunciado. Se divergirem, refaça a conta e avise.
+- Escreva em texto simples: sem Markdown, sem LaTeX, sem tabelas.`
+
 const error = (message, status) => Response.json({ error: message }, { status })
 
 export async function POST(request) {
@@ -81,7 +90,8 @@ export async function POST(request) {
   if (!appPassword) return error('APP_PASSWORD não configurada na Vercel.', 500)
 
   const body = await request.json().catch(() => null)
-  const { prompt, imageData, password } = body || {}
+  const { prompt, imageData, password, mode, reference } = body || {}
+  const solving = mode === 'solve'
   if (password !== appPassword) return error('Senha incorreta.', 401)
   if (!prompt?.trim() && !imageData) {
     return error('Escreva um enunciado ou cole uma imagem do exercício.', 400)
@@ -90,7 +100,11 @@ export async function POST(request) {
   const content = [
     {
       type: 'input_text',
-      text: `${prompt?.trim() || 'Leia o exercício de Teoria das Filas na imagem.'}\n\nResponda em JSON.`,
+      text: `${prompt?.trim() || 'Leia o exercício de Teoria das Filas na imagem.'}${
+        solving
+          ? reference ? `\n\nValores da calculadora:\n${reference}` : ''
+          : '\n\nResponda em JSON.'
+      }`,
     },
   ]
   if (imageData?.data && imageData?.mimeType) {
@@ -109,9 +123,9 @@ export async function POST(request) {
       },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
-        instructions: SYSTEM_PROMPT,
+        instructions: solving ? SOLVE_PROMPT : SYSTEM_PROMPT,
         input: [{ role: 'user', content }],
-        text: { format: { type: 'json_object' } },
+        ...(solving ? {} : { text: { format: { type: 'json_object' } } }),
       }),
     })
 
@@ -128,6 +142,8 @@ export async function POST(request) {
       .map((part) => part.text)
       .join('')
     if (!text) return error('A IA não retornou conteúdo. Tente novamente.', 502)
+
+    if (solving) return Response.json({ answer: text })
 
     const parsed = JSON.parse(text)
     if (!['model', 'tool', 'none'].includes(parsed.target)) {

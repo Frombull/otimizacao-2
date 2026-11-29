@@ -123,15 +123,29 @@ export default function AiPromptDialog({ onApply }) {
     setResult(null)
     setLoading(true)
     try {
-      const solution = await solveWithAi({
+      const request = {
         prompt,
         password,
         imageData: image ? { mimeType: image.mimeType, data: image.data } : null,
-      })
-      if (solution.target === 'model' || solution.target === 'tool') {
-        onApply(solution)
       }
-      setResult(solution)
+
+      /* 1) preenche a calculadora; se falhar, a IA ainda resolve sozinha */
+      let solution = { target: 'none' }
+      let calc = null
+      try {
+        solution = await solveWithAi(request)
+        if (solution.target === 'model' || solution.target === 'tool') calc = onApply(solution)
+      } catch (err) {
+        console.error(err)
+      }
+
+      /* 2) resolução escrita pela IA */
+      const { answer } = await solveWithAi({
+        ...request,
+        mode: 'solve',
+        reference: calc ? JSON.stringify(calc.blocks) : '',
+      })
+      setResult({ ...solution, answer, calc: calc?.view })
     } catch (err) {
       setError(err.message || 'Erro ao consultar a API.')
     } finally {
@@ -265,7 +279,7 @@ export default function AiPromptDialog({ onApply }) {
                 className="ai-send-btn"
                 disabled={loading || !password || (!prompt.trim() && !image)}
               >
-                {loading ? '...' : 'Enviar'}
+                {loading ? 'Resolvendo...' : 'Enviar'}
               </button>
             </div>
           </div>
@@ -280,7 +294,14 @@ export default function AiPromptDialog({ onApply }) {
                   {result.unit && <span>{result.unit}</span>}
                 </div>
               )}
-              {result.explanation && <p>{result.explanation}</p>}
+              <div className="ai-answer">{result.answer}</div>
+              {result.calc && (
+                <details>
+                  <summary>Conferir na calculadora</summary>
+                  {result.explanation && <p>{result.explanation}</p>}
+                  {result.calc}
+                </details>
+              )}
             </div>
           )}
         </form>

@@ -23,7 +23,7 @@ export function fileToInlineData(file) {
   })
 }
 
-export async function solveWithAi({ prompt, imageData, password }) {
+export async function solveWithAi({ prompt, imageData, password, mode, reference }) {
   if (!prompt?.trim() && !imageData) {
     throw new Error('Escreva um enunciado ou cole uma imagem do exercício.')
   }
@@ -33,7 +33,7 @@ export async function solveWithAi({ prompt, imageData, password }) {
     res = await fetch('/api/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, imageData, password }),
+      body: JSON.stringify({ prompt, imageData, password, mode, reference }),
     })
   } catch {
     throw new Error('Falha de conexão com o servidor.')

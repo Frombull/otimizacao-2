@@ -435,9 +435,10 @@ export default function App() {
         if (fields[k] !== undefined && fields[k] !== null) next[k] = String(fields[k])
       }
       setF(next)
-      setToolOut(safely(() => calcTool(next)))
+      const blocks = safely(() => calcTool(next))
+      setToolOut(blocks)
       setToolCalcKey((k) => k + 1)
-      return
+      return { blocks, view: <Blocks blocks={blocks} /> }
     }
 
     if (MODELS.some((m) => m.id === solution.model)) {
@@ -454,8 +455,10 @@ export default function App() {
         next.cls = cleanCls
       }
       setF(next)
-      setOut(safely(() => calcModel(next)))
+      const blocks = safely(() => calcModel(next))
+      setOut(blocks)
       setCalcKey((k) => k + 1)
+      return { blocks, view: <Blocks blocks={blocks} /> }
     }
   }
 

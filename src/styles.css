@@ -1500,6 +1500,23 @@ dialog.ai-popover:popover-open {
   margin: 0;
 }
 
+dialog.ai-popover:has(.ai-answer) {
+  position: fixed;
+  position-area: none;
+  inset: 0;
+  margin: auto;
+  width: min(680px, calc(100vw - 24px));
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.ai-answer {
+  white-space: pre-wrap;
+  margin: 8px 0;
+  color: var(--ink);
+}
+
 .ai-result-tag {
   font-size: 0.72rem;
   font-weight: 700;
