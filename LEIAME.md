@@ -27,3 +27,11 @@ O `index.html` precisa ficar direto em `public_html/`, junto da pasta `assets/`.
 **Plano com aplicações Node.js:** envie este projeto (sem `node_modules` e sem `dist`)
 como zip ou via GitHub, escolha o preset Vite/React, comando de build `npm run build`
 e diretório de saída `dist`.
+
+## Publicar na Vercel (com IA)
+1. Importe o repositório na Vercel (preset Vite).
+2. Em Settings > Environment Variables, crie `OPENAI_API_KEY` e `APP_PASSWORD`, a senha pedida para usar a IA (opcional: `OPENAI_MODEL`).
+3. Faça o deploy (ou redeploy, se a variável foi criada depois).
+
+No site, segure Shift (fora de um campo de texto) e clique em "IA" no rodapé.
+A IA precisa da função em `api/`, então não funciona em hospedagem só estática.

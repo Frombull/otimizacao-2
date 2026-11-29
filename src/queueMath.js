@@ -98,6 +98,7 @@ export function calcModel(f) {
   const mu = v(rate(num('mu'), f.muMode))
   const nn = Math.floor(num('nn'))
   const tt = num('tt')
+  const tq = num('tq')
 
   if (m === 'mg1') {
     const rho = lam / mu
@@ -157,13 +158,12 @@ export function calcModel(f) {
         ]),
       )
     }
+    const timeRows = []
     if (tt >= 0)
-      out.push(
-        dl([
-          [`P(W>${fmt(tt)})`, 'Tempo no sistema maior que t', fmt(o.PW(tt))],
-          [`P(Wq>${fmt(tt)})`, 'Espera na fila maior que t', fmt(o.PWq(tt))],
-        ]),
-      )
+      timeRows.push([`P(W>${fmt(tt)})`, 'Tempo no sistema maior que t', fmt(o.PW(tt))])
+    if (tq >= 0)
+      timeRows.push([`P(Wq>${fmt(tq)})`, 'Espera na fila maior que t', fmt(o.PWq(tq))])
+    if (timeRows.length) out.push(dl(timeRows))
     return [...out, ...stateTable(o.pn, Math.max(10, s + 6))]
   }
 
@@ -286,9 +286,25 @@ function prio(f) {
     }
   }
   const tot = out.reduce((a, r) => [a[0] + r[1] * r[2], a[1] + r[1] * r[3]], [0, 0])
+  const head = ['Classe', 'λ', 'Wq', 'W', 'Lq', 'L']
+  /* Convenção do slide (μ igual): Lq e L da linha k usam λ acumulado λ₁+…+λk.
+     Pela Lei de Little, os valores só da classe k (λk·W) vão numa tabela à parte. */
+  const tables = spt
+    ? [table(head, out)]
+    : [
+        table(
+          ['Classe', 'λ', 'λ acumulado', 'Wq', 'W', 'Lq', 'L'],
+          out.map(([k, l, Wq, W], i) => [k, l, cum[i + 1], Wq, W, cum[i + 1] * Wq, cum[i + 1] * W]),
+        ),
+        section('Somente a classe (λ da classe)'),
+        table(
+          ['Classe', 'Lq', 'L'],
+          out.map((r) => [r[0], r[4], r[5]]),
+        ),
+      ]
   return [
     section(title),
-    table(['Classe', 'λ', 'Wq', 'W', 'Lq', 'L'], out),
+    ...tables,
     section('Média geral do sistema'),
     dl([
       ['Wq', 'Espera média na fila (todas as classes)', fmt(tot[0] / T)],

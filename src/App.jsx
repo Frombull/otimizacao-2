@@ -54,6 +54,7 @@ const INITIAL = {
   cls: {},
   nn: '3',
   tt: '0.2',
+  tq: '0.2',
   cw: '',
   cs: '',
   ch: '',
@@ -419,7 +420,7 @@ export default function App() {
     const fields = solution?.fields && typeof solution.fields === 'object' ? solution.fields : {}
     const MODEL_KEYS = [
       'lam', 'lamMode', 'mu', 'muMode', 's', 'K', 'N', 'dist', 'ek', 'sg',
-      'pk', 'nc', 'nn', 'tt', 'cw', 'cs', 'ch',
+      'pk', 'nc', 'nn', 'tt', 'tq', 'cw', 'cs', 'ch',
     ]
     const TOOL_KEYS = [
       'iM', 'iS', 'iR', 'iK', 'iD', 'iDv', 'iT', 'iTv', 'iT2', 'iTv2',
@@ -678,8 +679,14 @@ export default function App() {
                       </div>
                       {has('t') && (
                         <div>
-                          <label htmlFor="tt">Valor de t</label>
+                          <label htmlFor="tt">t para P(W &gt; t)</label>
                           <input {...bind('tt')} inputMode="decimal" />
+                        </div>
+                      )}
+                      {has('t') && (
+                        <div>
+                          <label htmlFor="tq">t para P(Wq &gt; t)</label>
+                          <input {...bind('tq')} inputMode="decimal" />
                         </div>
                       )}
                     </div>

@@ -1,11 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import {
-  fileToInlineData,
-  getSavedApiKey,
-  hasServerApiKey,
-  saveApiKey,
-  solveWithGemini,
-} from './geminiSolver.js'
+import { fileToInlineData, solveWithAi } from './aiSolver.js'
 
 const TARGET_LABELS = {
   mms: 'M/M/s',
@@ -28,24 +22,8 @@ export default function AiPromptDialog({ onApply }) {
 
   const [shiftHeld, setShiftHeld] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
-  const [apiKey, setApiKey] = useState(() => getSavedApiKey())
-  const [keyDraft, setKeyDraft] = useState(() => getSavedApiKey())
-  const [serverHasKey, setServerHasKey] = useState(false)
-  const [showKeyConfig, setShowKeyConfig] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    hasServerApiKey().then((ok) => {
-      if (!active) return
-      setServerHasKey(ok)
-      if (!ok && !getSavedApiKey()) setShowKeyConfig(true)
-    })
-    return () => {
-      active = false
-    }
-  }, [])
-
   const [prompt, setPrompt] = useState('')
+  const [password, setPassword] = useState('')
   const [image, setImage] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -87,12 +65,12 @@ export default function AiPromptDialog({ onApply }) {
       setIsOpen(opened)
       if (opened) {
         setError('')
-        if (apiKey || serverHasKey) requestAnimationFrame(() => textareaRef.current?.focus())
+        requestAnimationFrame(() => textareaRef.current?.focus())
       }
     }
     el.addEventListener('toggle', onToggle)
     return () => el.removeEventListener('toggle', onToggle)
-  }, [apiKey, serverHasKey])
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -138,18 +116,6 @@ export default function AiPromptDialog({ onApply }) {
     if (file) attachFile(file)
   }
 
-  const handleSaveKey = (e) => {
-    e.preventDefault()
-    const clean = keyDraft.trim()
-    saveApiKey(clean)
-    setApiKey(clean)
-    setError('')
-    if (clean) {
-      setShowKeyConfig(false)
-      requestAnimationFrame(() => textareaRef.current?.focus())
-    }
-  }
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (loading) return
@@ -157,9 +123,9 @@ export default function AiPromptDialog({ onApply }) {
     setResult(null)
     setLoading(true)
     try {
-      const solution = await solveWithGemini({
-        apiKey,
+      const solution = await solveWithAi({
         prompt,
+        password,
         imageData: image ? { mimeType: image.mimeType, data: image.data } : null,
       })
       if (solution.target === 'model' || solution.target === 'tool') {
@@ -207,33 +173,17 @@ export default function AiPromptDialog({ onApply }) {
         className="ai-popover"
         aria-label="Prompt de IA"
       >
-        {showKeyConfig && (
-          <form className="ai-key-bar" onSubmit={handleSaveKey}>
-            <input
-              type="password"
-              value={keyDraft}
-              onChange={(e) => setKeyDraft(e.target.value)}
-              placeholder="Chave API Gemini (AIza...)"
-              aria-label="Chave API Gemini"
-              autoComplete="off"
-              spellCheck="false"
-            />
-            <button type="submit" className="ai-mini-btn">
-              OK
-            </button>
-            <a
-              className="ai-key-link"
-              href="https://aistudio.google.com/apikey"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Gerar chave no Google AI Studio"
-            >
-              Chave
-            </a>
-          </form>
-        )}
-
         <form className="ai-mini-form" onSubmit={handleSubmit}>
+          <input
+            type="password"
+            className="ai-mini-pass"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Senha"
+            aria-label="Senha da IA"
+            autoComplete="current-password"
+          />
+
           <div
             className="ai-mini-box"
             onPaste={handlePaste}
@@ -299,21 +249,6 @@ export default function AiPromptDialog({ onApply }) {
                 <button
                   type="button"
                   className="ai-icon-btn"
-                  data-active={showKeyConfig ? 'true' : 'false'}
-                  onClick={() => setShowKeyConfig((v) => !v)}
-                  title={apiKey ? 'Alterar chave API' : 'Configurar chave API'}
-                  aria-label="Configurar chave API"
-                  aria-expanded={showKeyConfig}
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="7.5" cy="15.5" r="4.5" />
-                    <path d="M21 2l-9.6 9.6M15.5 7.5l3 3" />
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
-                  className="ai-icon-btn"
                   popoverTarget={popoverId}
                   popoverTargetAction="hide"
                   title="Fechar"
@@ -328,7 +263,7 @@ export default function AiPromptDialog({ onApply }) {
               <button
                 type="submit"
                 className="ai-send-btn"
-                disabled={loading || (!prompt.trim() && !image)}
+                disabled={loading || !password || (!prompt.trim() && !image)}
               >
                 {loading ? '...' : 'Enviar'}
               </button>

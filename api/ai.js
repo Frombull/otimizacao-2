@@ -1,7 +1,8 @@
-/* Vercel Serverless Function: proxy seguro para a API do Gemini.
-   Mantém GEMINI_API_KEY apenas no servidor (Environment Variable na Vercel). */
+/* Vercel Function: proxy para a API da OpenAI.
+   A chave fica só no servidor (variável de ambiente OPENAI_API_KEY na Vercel).
+   Só responde a quem enviar a senha definida em APP_PASSWORD. */
 
-const DEFAULT_MODEL = 'gemini-3.8-flash'
+const DEFAULT_MODEL = 'gpt-6.2-sol'
 
 const SYSTEM_PROMPT = `Você é um especialista em Pesquisa Operacional / Teoria das Filas (disciplina P108 - Otimização II).
 Sua tarefa é ler um enunciado (texto e/ou imagem), identificar qual modelo ou ferramenta da calculadora resolve o exercício e devolver APENAS um JSON válido com os campos exatos da calculadora.
@@ -25,7 +26,8 @@ A) target = "model" (Modelos principais):
   - K: capacidade máxima do sistema (em atendimento + fila) — só em "mmsk"
   - N: tamanho da população finita — só em "mmsn"
   - nn: inteiro n para consultar P(n), P(≤n), P(>n) — opcional (padrão "3")
-  - tt: tempo t para P(W>t) e P(Wq>t) — opcional, só em "mms" (na mesma unidade de tempo!)
+  - tt: tempo t para P(W>t), tempo no sistema — opcional, só em "mms" (na mesma unidade de tempo!)
+  - tq: tempo t para P(Wq>t), espera na fila — opcional, só em "mms" (na mesma unidade de tempo!)
   - cw: custo por unidade de tempo por cliente no sistema — opcional
   - cs: custo por unidade de tempo por servidor ocupado — opcional
   - ch: duração do período para custo total — opcional (padrão "1")
@@ -34,7 +36,7 @@ A) target = "model" (Modelos principais):
   - ek: parâmetro k da Erlang (se dist="k")
   - sg: desvio-padrão σ do tempo de atendimento na mesma unidade de tempo (se dist="g")
 - Exclusivos de model = "prio":
-  - pk: "pre" (com interrupção / preemptivo), "np" (sem interrupção / não-preemptivo), "spt" (tempos distintos por classe, s=1)
+  - pk: "pre" (com interrupção / preemptivo), "non" (sem interrupção / não-preemptivo), "spt" (tempos distintos por classe, s=1)
   - nc: quantidade de classes (1 a 10, string)
   - cls: objeto com chaves por índice i = 0, 1, ..., nc-1:
     - "l0", "l1", ...: taxa de chegada λ_k da classe k
@@ -69,100 +71,71 @@ FORMATO EXATO DA RESPOSTA JSON:
   "explanation": "Resumo bem curto em português (1 a 2 frases): modelo escolhido e conversões. Se não for um exercício de filas, use target='none' e responda brevemente aqui."
 }`
 
-export async function GET() {
-  return Response.json({ configured: Boolean(process.env.GEMINI_API_KEY) })
-}
+const error = (message, status) => Response.json({ error: message }, { status })
 
 export async function POST(request) {
-  const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) {
-    return Response.json(
-      { error: 'GEMINI_API_KEY não configurada na Vercel.' },
-      { status: 500 },
-    )
-  }
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) return error('OPENAI_API_KEY não configurada na Vercel.', 500)
 
-  let body
-  try {
-    body = await request.json()
-  } catch {
-    return Response.json({ error: 'Corpo da requisição inválido.' }, { status: 400 })
-  }
+  const appPassword = process.env.APP_PASSWORD
+  if (!appPassword) return error('APP_PASSWORD não configurada na Vercel.', 500)
 
-  const { prompt, imageData, model = DEFAULT_MODEL } = body || {}
+  const body = await request.json().catch(() => null)
+  const { prompt, imageData, password } = body || {}
+  if (password !== appPassword) return error('Senha incorreta.', 401)
   if (!prompt?.trim() && !imageData) {
-    return Response.json(
-      { error: 'Escreva um enunciado ou cole uma imagem do exercício.' },
-      { status: 400 },
-    )
+    return error('Escreva um enunciado ou cole uma imagem do exercício.', 400)
   }
 
-  const parts = []
-  if (prompt?.trim()) {
-    parts.push({ text: prompt.trim() })
-  } else {
-    parts.push({
-      text: 'Leia o exercício de Teoria das Filas na imagem e preencha os parâmetros correspondentes.',
-    })
-  }
+  const content = [
+    {
+      type: 'input_text',
+      text: `${prompt?.trim() || 'Leia o exercício de Teoria das Filas na imagem.'}\n\nResponda em JSON.`,
+    },
+  ]
   if (imageData?.data && imageData?.mimeType) {
-    parts.push({
-      inlineData: {
-        mimeType: imageData.mimeType,
-        data: imageData.data,
-      },
+    content.push({
+      type: 'input_image',
+      image_url: `data:${imageData.mimeType};base64,${imageData.data}`,
     })
   }
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
+        model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
+        instructions: SYSTEM_PROMPT,
+        input: [{ role: 'user', content }],
+        text: { format: { type: 'json_object' } },
       }),
     })
 
     const payload = await res.json().catch(() => null)
     if (!res.ok) {
-      const apiMsg = payload?.error?.message || `Erro da API do Gemini (HTTP ${res.status}).`
-      console.error('Gemini API error:', res.status, apiMsg)
-      return Response.json({ error: apiMsg }, { status: res.status })
+      const message = payload?.error?.message || `Erro da API da OpenAI (HTTP ${res.status}).`
+      console.error('OpenAI API error:', res.status, message)
+      return error(message, res.status)
     }
 
-    const rawText = payload?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || '')
+    const text = payload?.output
+      ?.flatMap((item) => item.content || [])
+      .filter((part) => part.type === 'output_text')
+      .map((part) => part.text)
       .join('')
-      .trim()
+    if (!text) return error('A IA não retornou conteúdo. Tente novamente.', 502)
 
-    if (!rawText) {
-      return Response.json(
-        { error: 'O Gemini não retornou conteúdo. Tente novamente.' },
-        { status: 502 },
-      )
+    const parsed = JSON.parse(text)
+    if (!['model', 'tool', 'none'].includes(parsed.target)) {
+      return error('Resposta inesperada da IA.', 502)
     }
-
-    const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-    const parsed = JSON.parse(cleaned)
-    if (parsed.target !== 'model' && parsed.target !== 'tool' && parsed.target !== 'none') {
-      return Response.json({ error: 'Resposta inesperada da IA.' }, { status: 502 })
-    }
-
     return Response.json(parsed)
   } catch (err) {
-    console.error('Gemini proxy failure:', err)
-    return Response.json(
-      { error: 'Falha ao consultar a API do Gemini.' },
-      { status: 502 },
-    )
+    console.error('OpenAI proxy failure:', err)
+    return error('Falha ao consultar a API da OpenAI.', 502)
   }
 }

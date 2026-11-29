@@ -1335,6 +1335,11 @@ dialog.ai-popover:popover-open {
   gap: 8px;
 }
 
+.ai-mini-pass {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
 .ai-mini-box {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
